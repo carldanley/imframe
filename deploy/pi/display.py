@@ -257,6 +257,17 @@ class DisplayOutputs:
         temporary.replace(self.path)
         self.saved = saved
 
+    @staticmethod
+    def matching_mode(modes, saved):
+        if not saved:
+            return None
+        # A cached 100 Hz may now be advertised as 99.991997 Hz. wlr-randr
+        # requires the monitor's exact rate, even for a near match.
+        candidates = (mode for mode in modes
+                      if mode['width'] == saved['width'] and mode['height'] == saved['height']
+                      and abs(mode['refresh'] - saved['refresh']) < 0.01)
+        return min(candidates, key=lambda mode: abs(mode['refresh'] - saved['refresh']), default=None)
+
     def prepare(self, sleeping):
         if sleeping:
             # Save the real mode before the monitor's input detection makes it
@@ -273,11 +284,9 @@ class DisplayOutputs:
                 if output['enabled'] and output['name'] in power:
                     continue
                 saved = self.saved.get(output['name'], {})
-                mode = saved.get('mode')
-                supported = any(all(mode and abs(candidate[key] - mode[key]) < 0.01
-                                    for key in ('width', 'height', 'refresh')) for candidate in output['modes'])
+                mode = self.matching_mode(output['modes'], saved.get('mode'))
                 command = ['wlr-randr', '--output', output['name'], '--on']
-                if supported:
+                if mode:
                     command += ['--mode', f"{mode['width']}x{mode['height']}@{mode['refresh']}Hz",
                                 '--pos', f"{saved['position']['x']},{saved['position']['y']}",
                                 '--transform', saved['transform'], '--scale', str(saved['scale']),

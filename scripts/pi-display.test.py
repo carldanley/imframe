@@ -333,6 +333,34 @@ class ReconnectTests(unittest.TestCase):
             guard.prepare(False)
             run.assert_not_called()
 
+    def test_wake_uses_the_advertised_refresh_even_if_cached_rate_was_rounded(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(display, 'signal_desktop'), \
+             patch.object(display, 'physical_outputs') as outputs, patch.object(display.subprocess, 'run') as run:
+            path = Path(directory) / 'outputs.json'
+            display.DisplayOutputs(path).remember([monitor(refresh=100.0)])
+            self.power.return_value = {'NOOP-1': 'on'}
+            outputs.return_value = [monitor(refresh=99.991997)]
+            display.DisplayOutputs(path).prepare(False)
+            command = run.call_args.args[0]
+            self.assertIn('1920x1080@99.991997Hz', command)
+            self.assertEqual(display.DisplayOutputs(path).saved['HDMI-A-1']['mode']['refresh'], 99.991997)
+
+    def test_wake_prefers_exact_match_and_ignores_incompatible_modes(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(display, 'signal_desktop'), \
+             patch.object(display, 'physical_outputs') as outputs, patch.object(display.subprocess, 'run') as run:
+            guard = display.DisplayOutputs(Path(directory) / 'outputs.json')
+            guard.remember([monitor()])
+            output = monitor(enabled=False, refresh=99.991997)
+            output['modes'].extend(monitor(enabled=False)['modes'])
+            outputs.return_value = [output]
+            guard.prepare(False)
+            self.assertIn('1920x1080@100.0Hz', run.call_args.args[0])
+
+            output['modes'][0]['width'] = 1280
+            output['modes'][1]['refresh'] = 60.0
+            guard.prepare(False)
+            self.assertIn('--preferred', run.call_args.args[0])
+
     def test_new_monitor_uses_preferred_mode_and_resumes_managers(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(display, 'signal_desktop') as signals, \
              patch.object(display, 'physical_outputs', return_value=[monitor(enabled=False)]), \
